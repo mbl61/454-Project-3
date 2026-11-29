@@ -9,6 +9,7 @@ function [outputArg1,outputArg2] = proj3main(dirstring, maxframenum, abs_diff_th
 for i = 1:maxframenum
     % load image
     im = imread(sprintf('%s/f%04d.jpg', dirstring, i));
+    gray_im = grayscale(im);
     
     % Simple Background Subtraction
 
