@@ -35,3 +35,6 @@ codegen/
 
 # dataset folder
 /DataSets
+
+# output folder
+/out

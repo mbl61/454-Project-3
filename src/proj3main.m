@@ -20,6 +20,7 @@ B1 = grayscale(B1);
 B2 = grayscale(B2);
 B3 = grayscale(B3);
 B4 = grayscale(B4);
+H = zeros(size(B1)); % history for persistent frame differencing
 
 for i = 1:maxframenum
     % load image
@@ -32,9 +33,15 @@ for i = 1:maxframenum
 
     % Simple Frame Differencing
 
+    [D2, B2] = simple_frame_differencing(gray_im, B2, abs_diff_threshold);
+
     % Adaptive Background Subtraction
 
+    [D3, B3] = adaptive_background_subtraction(gray_im, B3, abs_diff_threshold, alpha_parameter);
+
     % Persistent Frame Differencing
+
+    [D4, B4, H] = persistent_frame_differencing(gray_im, B4, H, abs_diff_threshold, gamma_parameter);
 
     % output
     outimg = [D1, D2; D3, D4];
