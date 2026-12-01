@@ -14,7 +14,8 @@ Place the unzipped dataset folder into the project root directory.
 # How to run
 
 ```
-src/test.m
+cd src/
+test
 ```
 
 # Generate video
@@ -24,3 +25,33 @@ src/test.m
 ```sh
 ffmpeg -framerate 25 -start_number 1 -i "output/AAnts/out%04d.jpg" -c:v libx264 -pix_fmt yuv420p -movflags +faststart "output/AAnts.mp4"
 ```
+
+# Best Fit Parameters
+
+## Ants
+$$
+\lambda = 30\\
+\alpha = 0.05\\
+\gamma = 30
+$$
+
+## Deer
+$$
+\lambda = 30\\
+\alpha = 0.05\\
+\gamma = 15
+$$
+
+## Ship
+$$
+\lambda = 50\\
+\alpha = 0.05\\
+\gamma = 30
+$$
+
+## Virat
+$$
+\lambda = 30\\
+\alpha = 0.01\\
+\gamma = 30
+$$
