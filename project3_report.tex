@@ -1,0 +1,380 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage[hidelinks]{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6em}
+\setcounter{tocdepth}{1}
+
+\newcommand{\tasksection}[2]{
+    \clearpage
+    \refstepcounter{section}
+    \phantomsection
+    \section*{#1: #2}
+    \addcontentsline{toc}{section}{#1: #2}
+}
+
+\title{Project 3 Report\\[0.4em]
+    \large CMPEN/EE 454}
+\author{Mingcheng Liang, TianKuo Liao, Yuxin Liu\\}
+\date{2026/12/02}
+
+\begin{document}
+
+\maketitle
+Parameter settings are recorded in \texttt{README.md}. The illustrated results come from the saved experiments in \texttt{images/} and \texttt{videos/}.
+{\small\setlength{\parskip}{0pt}\tableofcontents}
+
+\subsection*{Team contributions}
+\begin{center}
+\begin{tabular}{lp{3.8in}}
+\toprule
+Team member & Tasks completed \\
+\midrule
+TianKuo Liao & Experimentation \\[0.3em]
+Yuxin Liu & Experimentation \\[0.3em]
+Mingcheng Liang & Code, Reporting \\[0.3em]
+\bottomrule
+\end{tabular}
+\end{center}
+
+\tasksection{Section 1}{Summary and Implementation Procedure}
+\label{sec:procedure}
+
+\subsection*{Objective}
+This project implements four pixelwise motion detection methods and compares their outputs on four video sequences. The methods are simple background subtraction, simple frame differencing, adaptive background subtraction, and persistent frame differencing. Each method produces a binary mask of changed pixels for each input frame. The first three methods produce a single binary mask per frame, while the fourth produces a motion history image that retains recent changes.
+
+\subsection*{Data flow}
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=3mm,
+    box/.style={draw,rounded corners,align=center,font=\small,text width=12.2cm,minimum height=7mm},
+    decision/.style={draw,diamond,aspect=4,align=center,font=\small,inner sep=1pt},
+    arrow/.style={-{Latex},thick}]
+\node[box] (driver) {\texttt{proj3main(dirstring, maxframenum, ...)} };
+\node[box,below=of driver] (init) {Initialize independent $B_1,B_2,B_3,B_4$ and history $H=0$ by \texttt{grayscale}. Set $t=1$};
+\node[decision,below=of init] (test) {$t\leq\texttt{maxframenum}$?};
+\node[box,below=of test] (read) {Read current frame. Call \texttt{grayscale} to obtain $I_t$};
+\node[box,below=of read] (methods) {Call \texttt{simple\_background\_subtraction} with $B_1$\\Call \texttt{simple\_frame\_differencing}; update $B_2$\\Call \texttt{adaptive\_background\_subtraction}; update $B_3$\\Call \texttt{persistent\_frame\_differencing}; update $B_4,H$};
+\node[box,below=of methods] (save) {Concatenate \texttt{[D1, D2; D3, D4]}; write files \\Advance $t$ and repeat};
+\node[box,below=7mm of save] (end) {Return after the last frame};
+\draw[arrow] (driver)--(init);
+\draw[arrow] (init)--(test);
+\draw[arrow] (test)--node[right,font=\small]{yes}(read);
+\draw[arrow] (read)--(methods);
+\draw[arrow] (methods)--(save);
+\draw[arrow] (save.east)--++(0.45,0)|-(test.east);
+\coordinate (left) at ([xshift=-5mm]init.west);
+\draw[arrow] (test.west)--node[above,font=\small]{no}(test.west -| left)|-(end.west);
+\end{tikzpicture}
+\caption{Control flow of the implementation.}
+\label{fig:flow}
+\end{figure}
+
+\subsection*{Design decisions}
+For the sake of code maintainability and in line with personal coding preferences, we have separated each component into distinct functions. Furthermore, each algorithm maintains its own independent background image. The main function reads only the current frame during each iteration, a design that enables the system to process real-time video streams without incurring a significant performance overhead.
+
+\tasksection{Section 2}{Motion Detection Methods}
+\label{sec:methods}
+
+\subsection*{Grayscale conversion and initialization}
+\texttt{grayscale.m} converts the RGB channels to double precision before applying
+\[
+    I_t(x,y)=0.2989R_t(x,y)+0.5870G_t(x,y)+0.1140B_t(x,y).
+\]
+
+This is the standard in BT.601, also used in OpenCV. There is no evidence to suggest that switching to a different grayscale algorithm would significantly affect the results, though the optimal parameter combination ultimately obtained might differ from ours.
+
+\subsection*{Simple background subtraction}
+The reference remains the first grayscale frame throughout the sequence:
+\[
+    B^{\mathrm{fixed}}=I_1,\qquad
+    D_t^{\mathrm{fixed}}=|I_t-I_1|>\lambda.
+\]
+\texttt{simple\_background\_subtraction.m} thresholds the difference without updating the reference. A suitable initial background can give a relatively complete silhouette. However, an inappropriate choice of the initial background can lead to disastrous detection results. In the ADeerBackyard scene, this algorithm almost exclusively outputs 1.
+
+\subsection*{Simple frame differencing}
+The second method replaces the reference with the current frame after computing the mask. For $t\geq2$,
+\[
+    D_t^{\mathrm{frame}}=|I_t-I_{t-1}|>\lambda.
+\]
+\texttt{simple\_frame\_differencing.m} returns the mask and new reference. Forgetting old appearances avoids lasting ghosts, but a uniformly colored object may hardly change where it overlaps its previous position. Leading and trailing edges are detected more strongly than the interior. Stopped objects will disappear.
+
+\subsection*{Adaptive background subtraction}
+Let $A_0=I_1$ be the initial adaptive reference. The implementation computes
+\[
+    D_t^{\mathrm{adaptive}}=|I_t-A_{t-1}|>\lambda,
+    \qquad A_t=\alpha I_t+(1-\alpha)A_{t-1}.
+\]
+\texttt{adaptive\_background\_subtraction.m} returns the mask and model. Small $\alpha$ retains older appearances, and large $\alpha$ adapts quickly but also absorbs slow or stopped objects faster.
+
+\clearpage
+\subsection*{Persistent frame differencing}
+The fourth method first computes the same binary change mask as simple frame differencing. It then updates a motion history image:
+\[
+    H_0=0,\qquad
+    H_t(x,y)=
+    \begin{cases}
+        255,&D_t^{\mathrm{frame}}(x,y)=1,\\
+        \max\{H_{t-1}(x,y)-\gamma,0\},&D_t^{\mathrm{frame}}(x,y)=0.
+    \end{cases}
+\]
+\texttt{persistent\_frame\_differencing.m} subtracts $\gamma$, and clamps to zero. It returns $D_t^{\mathrm{persistent}}=H_t/255$. New motion is white, older motion is gray, and expired motion is black.
+
+\subsection*{Output layout and numerical range}
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+Top left: $D_t^{\mathrm{fixed}}$ & Top right: $D_t^{\mathrm{frame}}$ \\
+Bottom left: $D_t^{\mathrm{adaptive}}$ & Bottom right: $D_t^{\mathrm{persistent}}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Reproduction}
+For the four videos we have provided, each set uses a different combination of parameters. To reproduce the saved experiments, call \texttt{src/test.m} with the per-sequence settings in Section~\ref{sec:lambda}. Before this, the dataset must be placed in the appropriate location (see \texttt{README.md}).
+
+\tasksection{Section 3}{Difference Threshold and Selected Parameters}
+\label{sec:lambda}
+
+\subsection*{Settings used for the saved videos}
+We manually tested various parameter combinations and, for each sequence, selected the combination that yielded the best visual presentation:
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Sequence & Frames & $\lambda$ & $\alpha$ & $\gamma$ \\
+\midrule
+AAnts & 325 & 30 & 0.05 & 30 \\
+ADeerBackyard & 901 & 30 & 0.05 & 15 \\
+AShipDeck & 368 & 50 & 0.05 & 30 \\
+AVirat & 708 & 30 & 0.01 & 30 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Effect of increasing or decreasing $\lambda$}
+The common threshold controls which intensity differences count as significant. Lower values retain weaker changes but also admit more noise and background activity. Higher values reject more of those changes but can remove low-contrast object pixels. Since the background updates do not depend on the masks, increasing $\lambda$ can only remove detections in the three binary methods for otherwise identical runs. It also reduces the set of history refreshes in the persistent method.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{minipage}{0.49\textwidth}\centering
+    \includegraphics[width=\linewidth]{images/lambda/out0049_30_0.05_30.jpg}\\
+    $\lambda=30$
+    \end{minipage}\hfill
+    \begin{minipage}{0.49\textwidth}\centering
+    \includegraphics[width=\linewidth]{images/lambda/out0049_50_0.05_30.jpg}\\
+    $\lambda=50$
+    \end{minipage}
+    \caption{AShipDeck, frame 49, with $\alpha=0.05$ and $\gamma=30$.}
+    \label{fig:lambda}
+\end{figure}
+
+The saved comparison in Figure~\ref{fig:lambda} supports using $\lambda=50$ for AShipDeck: fewer small changes across the water and deck are retained than at 30. However, using a higher threshold would cause the moving boat to disappear into the background, so we did not increase $\lambda$ any further. For the ants, deer, and distant people, $\lambda=30$ retains more of the smaller or weaker foreground changes.
+
+\tasksection{Section 4}{Adaptive Background Blending Parameter}
+\label{sec:alpha}
+
+\subsection*{Observed response to $\alpha$}
+Figure~\ref{fig:alpha} compares the saved deer outputs at frame 73 with $\lambda=30$ and $\gamma=15$. Only the bottom-left panel depends on $\alpha$. At $\alpha=0.01$, a large portion of the yard is still detected because the model retains too much of the unusually dark initial image. At $\alpha=0.05$, most of this broad response is gone and the deer is more clearly isolated. At $\alpha=0.1$, the background becomes clear more quickly, but the detected shape of the deer also becomes incomplete.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{minipage}{0.44\textwidth}\centering
+    \includegraphics[width=\linewidth]{images/alpha/out0073_30_0.01_15.jpg}\\
+    $\alpha=0.01$
+    \end{minipage}\hfill
+    \begin{minipage}{0.44\textwidth}\centering
+    \includegraphics[width=\linewidth]{images/alpha/out0073_30_0.05_15.jpg}\\
+    $\alpha=0.05$
+    \end{minipage}
+
+    \medskip
+    \includegraphics[width=0.44\textwidth]{images/alpha/out0073_30_0.1_15.jpg}\\
+    $\alpha=0.1$
+    \caption{ADeerBackyard, frame 73, for three blending rates. The large difference is in the adaptive output (bottom left). The other methods use identical settings.}
+    \label{fig:alpha}
+\end{figure}
+
+\subsection*{Memory length and endpoint behavior}
+After $k$ updates, a previous model contribution is multiplied by $(1-\alpha)^k$. Its half-life is $k_{1/2}=\log(0.5)/\log(1-\alpha)$: approximately 69.0, 13.5, and 6.6 updates for $\alpha=0.01$, $0.05$, and $0.1$, respectively. These are model-weight half-lives, not exact foreground disappearance times. The model is never completely replaced, but the contribution of a single frame becomes negligible after several half-lives.
+
+The endpoints follow directly from the code. At $\alpha=0$, $A_t=I_1$, exactly reproducing simple background subtraction. At $\alpha=1$, $A_t=I_t$, so the next mask compares $I_{t+1}$ with $I_t$, exactly reproducing simple frame differencing. The first-frame masks also agree.
+
+\tasksection{Section 5}{Persistent History Decay Parameter}
+\label{sec:gamma}
+
+\subsection*{Observed response to $\gamma$}
+The saved AAnts comparison in Figure~\ref{fig:gamma} holds $\lambda=30$ and $\alpha=0.05$ constant. At $\gamma=15$, the bottom-right panel contains long, bright trails that connect recent ant positions. At $\gamma=30$, the paths are shorter. At $\gamma=50$, the history is more localized around recent changes, although some fading traces remain. The other three panels do not depend on $\gamma$.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{minipage}{0.32\textwidth}\centering
+    \includegraphics[width=\linewidth]{images/gamma/out0032_30_0.05_15.jpg}\\
+    $\gamma=15$
+    \end{minipage}\hfill
+    \begin{minipage}{0.32\textwidth}\centering
+    \includegraphics[width=\linewidth]{images/gamma/out0032_30_0.05_30.jpg}\\
+    $\gamma=30$
+    \end{minipage}\hfill
+    \begin{minipage}{0.32\textwidth}\centering
+    \includegraphics[width=\linewidth]{images/gamma/out0032_30_0.05_50.jpg}\\
+    $\gamma=50$
+    \end{minipage}
+    \caption{AAnts, frame 32. All quads use the same panel order as Figure~\ref{fig:lambda}.}
+    \label{fig:gamma}
+\end{figure}
+
+\subsection*{Decay duration}
+If a pixel is last refreshed at frame $t_0$ and has no subsequent detections, then
+\[
+    H_{t_0+k}=\max\{255-k\gamma,0\}.
+\]
+For $\gamma>0$, it first reaches zero after $k_0=\lceil255/\gamma\rceil$ subsequent frames without a refresh.
+\begin{center}
+\begin{tabular}{cc}
+\toprule
+$\gamma$ & frames until zero\\
+\midrule
+15 & 17 \\
+30 & 9 \\
+50 & 6 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A smaller decay allows for more effective detection of slowly moving objects, but it causes historical information and noise to persist in the image for a longer duration. A larger decay is better suited for localizing rapidly moving objects, but it is less sensitive to objects that move slowly. At $\gamma=0$, the history accumulates every detected pixel indefinitely. At $\gamma=255$, unrefreshed pixels immediately become zero and $H_t/255$ equals simple frame differencing.
+
+\tasksection{Section 6}{Qualitative Results: AAnts}
+\label{sec:ants}
+
+\subsection*{Image characteristics}
+The ants move across a mostly static, bright dish. Figure~\ref{fig:ants} shows frame 162. The background is bright and uniform, so the initial reference is a good match.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{minipage}{0.29\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/project3/AAnts-input0162.jpg}\\
+    Input frame 162
+    \end{minipage}\hfill
+    \begin{minipage}{0.56\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/project3/AAnts-frame0162.png}\\
+    Four-method output
+    \end{minipage}
+    \caption{AAnts, frame 162, with $(\lambda,\alpha,\gamma)=(30,0.05,30)$.}
+    \label{fig:ants}
+\end{figure}
+
+\subsection*{Comparison of the four methods}
+Simple background subtraction shows substantial white shapes at both original and changed ant locations. The reference already contains ants, so their vacated positions can remain detected as moving objects. The fixed reference also retains the initial ant ghosts, which are not present in the other three methods.
+
+Simple frame differencing produces small, fragmented responses. It emphasizes current changes but does not recover complete silhouettes where ants overlap their previous positions.
+
+Adaptive subtraction reduces the lasting initial-frame imprint and retains more structure than immediate differencing. This method demonstrates the most balanced performance throughout this process.
+
+Persistent differencing shows more continuous paths. However, since this process involves ants moving at both high and low speeds, the method struggles to strike a balance between these two types of motion, resulting in elongated motion trails.
+
+\tasksection{Section 7}{Qualitative Results: ADeerBackyard}
+\label{sec:deer}
+
+\subsection*{Image characteristics}
+The first input frame is nearly black, while the yard and deer become much brighter later. This renders the fixed initial-frame model ineffective.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{minipage}{0.32\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/project3/ADeerBackyard-input0001.jpg}\\
+    Input frame 1
+    \end{minipage}\hspace{0.04\textwidth}
+    \begin{minipage}{0.32\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/project3/ADeerBackyard-input0073.jpg}\\
+    Input frame 73
+    \end{minipage}
+
+    \medskip
+    \includegraphics[width=0.73\textwidth]{figures/project3/ADeerBackyard-frame0073.png}
+    \caption{ADeerBackyard frame 73 with $(\lambda,\alpha,\gamma)=(30,0.05,15)$.}
+    \label{fig:deer}
+\end{figure}
+
+\subsection*{Comparison of the four methods}
+
+Due to a poor initial background, fixed-background subtraction fails completely in this process.
+
+Frame differencing rejects most of the stable yard but detects only edges of the deer. In this process, it performs worse than the two subsequent methods.
+
+Adaptive subtraction has adjusted to the scene and gives a more recognizable shape. Throughout this process, it also demonstrates a relatively balanced performance.
+
+Persistent differencing produces broader, fading recent positions, improving visibility but overstating the animal's extent.
+
+\tasksection{Section 8}{Qualitative Results: AShipDeck}
+\label{sec:ship}
+
+\subsection*{Image characteristics}
+This sequence includes a ship deck, moving water, a bright wake, and small boats. Water and apparent scene displacement generate intensity changes outside the objects of interest.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{minipage}{0.28\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/project3/AShipDeck-input0184.jpg}\\
+    Input frame 184
+    \end{minipage}\hfill
+    \begin{minipage}{0.69\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/project3/AShipDeck-frame0184.png}\\
+    Four-method output
+    \end{minipage}
+    \caption{AShipDeck, frame 184, with $(\lambda,\alpha,\gamma)=(50,0.05,30)$.}
+    \label{fig:ship}
+\end{figure}
+
+\subsection*{Comparison of the four methods}
+Fixed-background subtraction strongly detects the wake and water changes, without isolating boats.
+
+Frame differencing can effectively filter out changes on the water surface and the effects of vessel wakes. However, it only captures the edges of moving objects, offering a relatively balanced performance in this regard.
+
+Adaptive subtraction retains a prominent wake band. In this process, it cannot effectively distinguish between a wake and a moving ship.
+
+Persistent differencing performs best in this process. However, it inevitably captures some surface clutter; while increasing $\lambda$ can eliminate such larger noise, doing so also diminishes the method's ability to detect moving objects.
+
+\tasksection{Section 9}{Qualitative Results: AVirat}
+\label{sec:virat}
+
+\subsection*{Image characteristics}
+The elevated courtyard view contains small people against buildings, pavement, vegetation, and shadows.
+
+\begin{figure}[!htbp]
+    \centering
+    \begin{minipage}{0.28\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/project3/AVirat-input0354.jpg}\\
+    Input frame 354
+    \end{minipage}\hfill
+    \begin{minipage}{0.69\textwidth}\centering
+    \includegraphics[width=\linewidth]{figures/project3/AVirat-frame0354.png}\\
+    Four-method output
+    \end{minipage}
+    \caption{AVirat, frame 354, with $(\lambda,\alpha,\gamma)=(30,0.01,30)$.}
+    \label{fig:virat}
+\end{figure}
+
+\subsection*{Comparison of the four methods}
+Fixed-background subtraction detects people and changes in foliage, shadows, and scene structure. Inspected frame 708 shows more background responses, consistent with an increasing mismatch from the first image.
+
+Frame differencing gives edges around moving people. It performed quite well during this process, but its ability to capture moving objects in dimly lit areas was not as good.
+
+Adaptive subtraction preserves slow changes longer. During this process, it is more prone to leaving long-lasting ghosts of moving objects located in areas with lower light levels.
+
+Persistent differencing makes small responses easier to follow by retaining recent positions. Since the movement of people during this process is relatively slow, it performs quite well.
+
+\tasksection{Section 10}{Conclusion}
+\label{sec:conclusion}
+
+\subsection*{Preferred method}
+Among the four data sets tested, Persistent difference and Adaptive background perform relatively well. Each has its own strengths and weaknesses, so the choice of algorithm should depend on the specific circumstances. Fixed background and Frame difference may perform well in certain cases, but they lack broad applicability. Notably, Frame difference generally outperforms Fixed background. Overall, we consider Persistent difference the most suitable starting point. If it fails to yield satisfactory results, other options can then be tested.
+
+\end{document}

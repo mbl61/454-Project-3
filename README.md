@@ -55,3 +55,11 @@ $$
 \alpha = 0.01\\
 \gamma = 30
 $$
+
+# Report
+
+See [project3_report.pdf](project3_report.pdf) for the report.
+
+# videos
+
+See [videos/](videos/) for the generated videos.
